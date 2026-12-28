@@ -67,7 +67,7 @@ enum AppFeed {
 public enum FeedSource: String, CaseIterable, Sendable {
     case app, web
     public static var current: FeedSource {
-        get { UserDefaults.standard.string(forKey: "feed.source").flatMap(FeedSource.init) ?? .web }
+        get { UserDefaults.standard.string(forKey: "feed.source").flatMap(FeedSource.init) ?? .app }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "feed.source") }
     }
 }

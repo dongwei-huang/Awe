@@ -58,6 +58,7 @@ struct LiveRoomScreen: View {
         .toolbarVisibility(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden()
         .statusBarHidden()
+        .onDisappear { Orientation.shared.backToPortrait() }
         .task(id: current) { await more() }
     }
 
@@ -255,10 +256,12 @@ private struct LivePage: View {
             host
             Spacer(minLength: 0)
             audience(faces)
-            Button("关闭", systemImage: "xmark") { router.back() }
-                .labelStyle(.iconOnly).font(.system(size: 15, weight: .semibold)).buttonStyle(.plain)
-                .frame(width: 44, height: 44).contentShape(.circle)
-                .glassEffect(.regular, in: .circle)
+            Button { router.back() } label: {
+                Label("关闭", systemImage: "xmark").labelStyle(.iconOnly).font(.system(size: 15, weight: .semibold))
+                    .frame(width: 44, height: 44).contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular, in: .circle)
         }
         .foregroundStyle(.white)
         .holdsTaps()
@@ -356,27 +359,39 @@ private struct LivePage: View {
 
     private var actions: some View {
         HStack(spacing: 8) {
-            Button("点赞", systemImage: "heart.fill") { like(at: CGPoint(x: heartButton.midX, y: heartButton.minY - 50)) }
-                .foregroundStyle(.brand)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("live")) } action: { heartButton = $0 }
-                .modifier(Round())
-            ShareLink(item: room.webURL, subject: Text(room.owner.name), message: Text(room.title)) { Label("分享", systemImage: "arrowshape.turn.up.right.fill") }
-                .modifier(Round())
-            Menu("更多", systemImage: "ellipsis") {
+            Button { like(at: CGPoint(x: heartButton.midX, y: heartButton.minY - 50)) } label: {
+                Label("点赞", systemImage: "heart.fill").modifier(Round())
+            }
+            .foregroundStyle(.brand)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("live")) } action: { heartButton = $0 }
+            .buttonStyle(.plain)
+            .glassEffect(.regular, in: .circle)
+            ShareLink(item: room.webURL, subject: Text(room.owner.name), message: Text(room.title)) {
+                Label("分享", systemImage: "arrowshape.turn.up.right.fill").modifier(Round())
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular, in: .circle)
+            Menu {
                 Button("清屏", systemImage: "rectangle") { withAnimation(.smooth(duration: 0.25)) { isClear = true } }
                 Toggle("飞行弹幕", systemImage: "text.line.first.and.arrowtriangle.forward", isOn: $flies)
+                Button(box.width > box.height ? "竖屏" : "横屏", systemImage: box.width > box.height ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate") {
+                    if box.width > box.height { Orientation.shared.backToPortrait() } else { Orientation.shared.forceLandscape() }
+                }
                 Button("重新连接", systemImage: "arrow.clockwise") { player.close(); Task { await player.open(room) } }
+            } label: {
+                Label("更多", systemImage: "ellipsis").modifier(Round())
             }
-            .modifier(Round())
+            .buttonStyle(.plain).menuStyle(.button)
+            .glassEffect(.regular, in: .circle)
         }
         .holdsTaps()
     }
 
+    /// 44pt 的 frame 和命中形状要加在控件自己的 label 里，加在 Button/Menu 外面只能撑大布局，点不中
     private struct Round: ViewModifier {
         func body(content: Content) -> some View {
-            content.labelStyle(.iconOnly).font(.system(size: 18, weight: .medium)).buttonStyle(.plain).menuStyle(.button)
+            content.labelStyle(.iconOnly).font(.system(size: 18, weight: .medium))
                 .frame(width: 44, height: 44).contentShape(.circle)
-                .glassEffect(.regular, in: .circle)
         }
     }
 

@@ -2,52 +2,7 @@
 import AweCore
 import SwiftUI
 
-/// 弹幕按钮：标题左上方淡淡的一个「弹」，不抢画面，关掉时划一道。点开是开关、设置和发弹幕
-struct DanmakuSwitch: View {
-    /// 去写弹幕
-    let write: () -> Void
-    @State private var showsOptions = false
-
-    var body: some View {
-        let isOn = DanmakuSettings.shared.isOn
-        Button { showsOptions = true } label: {
-            Text("弹").font(.system(size: 11, weight: .medium))
-                .frame(width: 21, height: 17)
-                .overlay { RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(lineWidth: 1) }
-                .overlay { if !isOn { Capsule().frame(width: 1, height: 23).rotationEffect(.degrees(52)).transition(.scale.combined(with: .opacity)) } }
-                .foregroundStyle(.white.opacity(isOn ? 0.6 : 0.4))
-                .shadow(color: .black.opacity(0.3), radius: 1.5)
-                // 看着小，点的范围照样够
-                .frame(width: 44, height: 44, alignment: .leading).contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .animation(.smooth(duration: 0.2), value: isOn)
-        .popover(isPresented: $showsOptions) { options }
-        .accessibilityLabel("弹幕")
-        .accessibilityValue(isOn ? "开" : "关")
-    }
-
-    private var options: some View {
-        @Bindable var settings = DanmakuSettings.shared
-        return VStack(spacing: 14) {
-            Toggle("弹幕", isOn: $settings.isOn.animation(.smooth(duration: 0.25))).tint(.green).fontWeight(.semibold)
-            if settings.isOn { DanmakuOptions() }
-            Button { showsOptions = false; write() } label: {
-                Label("发弹幕", systemImage: "square.and.pencil").font(.subheadline.weight(.medium))
-                    .frame(maxWidth: .infinity, minHeight: 44).background(.primary.opacity(0.1), in: .capsule).contentShape(.capsule)
-            }
-            .buttonStyle(.plain)
-        }
-        .font(.subheadline)
-        .padding(18)
-        .frame(width: 290)
-        .sensoryFeedback(.selection, trigger: settings.isOn)
-        .presentationCompactAdaptation(.popover)
-        .preferredColorScheme(.dark)
-    }
-}
-
-/// 密度、字号、不透明度、位置、颜色。按钮里和设置页里是同一份
+/// 密度、字号、不透明度、位置、颜色。设置页里用
 struct DanmakuOptions: View {
     var body: some View {
         @Bindable var s = DanmakuSettings.shared

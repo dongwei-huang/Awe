@@ -17,8 +17,6 @@ struct WatchScreen: View {
     @State private var sheetHeight: CGFloat = 0
     @State private var isClosing = false
     @State private var scrub: Double?
-    /// 正在写弹幕
-    @State private var writes = false
     /// 按住倍速时滑到了锁定的位置
     @State private var locksSpeed = false
     /// 长按中间冒出的轮盘：圆心、当前选中的那颗
@@ -75,21 +73,21 @@ struct WatchScreen: View {
             // 宽屏：胶囊原地长成面板，停在左边
             let docks = fold == nil && isWide && showsPanel
             // 视频页顶部的频道栏：竖屏、没系统侧栏（Duo 外屏不显示，展开/直板机才有）、没折、主流、非沉浸状态
-            let showsChannels = isMain && fold == nil && rail == 0 && geo.size.height > geo.size.width && !isClean && !showsPanel && !writes && !theater
+            let showsChannels = isMain && fold == nil && rail == 0 && geo.size.height > geo.size.width && !isClean && !showsPanel && !theater
             let below = fold.map { $0.isTabletop ? full - $0.first.maxY : 0 } ?? (isWide ? 0 : sheetHeight)
             ZStack {
               ZStack {
                 // 还没有作品时点空白处也能收起工具条，有了就由画面自己处理
                 Color(AmbientView.base).onTapGesture { showsTools = false }
                 pages { m, isCurrent in
-                    FeedPager(model: m, isFront: isCurrent && isFront, scene: scenePhase, isClean: isClean && isCurrent, canZoom: fold == nil && !showsPanel && !writes,
+                    FeedPager(model: m, isFront: isCurrent && isFront, scene: scenePhase, isClean: isClean && isCurrent, canZoom: fold == nil && !showsPanel,
                               // 键盘也算在 safe.bottom 里，画面不跟着它动
                               safe: UIEdgeInsets(top: safe.top, left: safe.leading, bottom: min(safe.bottom, 40), right: fold == nil || side == 0 ? rail : side),
                               // 面板直接盖在画面上，画面不动。只有半折时才分成两半，各占一边
                               systemRight: fold == nil || side == 0 ? rail : 0, obstruction: fold == nil ? 0 : below,
                               dock: docks ? safe.leading + 12 + Self.sideWidth + 12 : 0, closesOnTap: showsTools || fold == nil && showsPanel,
                               isScrollEnabled: isWide || fold != nil || !showsPanel,
-                              onDoubleTap: like, onTap: tapped,
+                              onDoubleTap: openComments, onTap: tapped,
                               onSpread: { withAnimation(Self.shrink) { isClean = true; showsTools = false; readsAll = false } },
                               onZoom: { on in withAnimation(Self.shrink) { isZoomed = on } },
                               onExitClean: { withAnimation(Self.shrink) { isClean = false; isZoomed = false } },
@@ -106,19 +104,13 @@ struct WatchScreen: View {
                     let strip = media > box.width - safe.trailing + 1 ? 0 : safe.trailing
                     VStack(spacing: 12) {
                         // 面板开着、正在拖进度时让画面干净
-                        let hidesText = isClean || docks || scrub != nil || writes || post.live != nil
-                        if !hidesText, !post.isGallery {
-                            DanmakuSwitch(write: write).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 6).padding(.bottom, -14).transition(.opacity)
-                        }
+                        let hidesText = isClean || docks || scrub != nil || post.live != nil
                         if !hidesText, !post.words.isEmpty {
                             CaptionText(post: post, isOpen: readsAll, hit: $captionHit).id(post.id).padding(.horizontal, 6)
                                 .padding(.trailing, !hasStrip && (width - 460) / 2 <= CornerButtons.size.width + 24 ? CornerButtons.size.width + 4 : 0).transition(.opacity)
                         }
                         if post.isGallery, !docks, !isClean { PageBar(clock: model.pool.clock).padding(.horizontal, 16).allowsHitTesting(false) }
-                        if writes {
-                            DanmakuBar { try await model.pool.sendDanmaku($0) } close: { withAnimation(.smooth(duration: 0.3)) { writes = false } }
-                                .transition(.blurReplace)
-                        } else if isWide {
+                        if isWide {
                             dock(post, isOpen: docks, height: full - safe.top - 8 - Self.barBottom(safe))
                                 .matchedTransitionSource(id: "panel", in: glass)
                                 .transition(.blurReplace)
@@ -172,7 +164,7 @@ struct WatchScreen: View {
               .gesture(SpeedHold(pool: model.pool, locks: $locksSpeed, width: width,
                                  wheel: WheelHold(began: { wheelBegan($0, width: width, full: full) },
                                                   moved: { wheelMoved($0) }, ended: wheelEnded)) {
-                  model.current.map { !$0.isGallery && $0.live == nil } == true && !writes
+                  model.current.map { !$0.isGallery && $0.live == nil } == true
               })
               .overlay {
                   if let c = wheelCenter, let post = model.current {
@@ -230,7 +222,7 @@ struct WatchScreen: View {
                   let isBeside = (width - 460) / 2 > CornerButtons.size.width + 24
                   let bottom = fold.map { $0.first.maxY - 20 } ?? full - Self.barBottom(safe) - (isBeside ? 0 : 54 + 12)
                   CornerButtons(press: press, isOpen: isToolsUp, title: isMain ? "消息" : "返回", symbol: isMain ? "bubble" : "chevron.backward",
-                                badge: isMain ? router.allUnread : 0, isShown: sheetHeight <= 40 && !writes && scrub == nil) { isMain ? router.open(.messages) : router.back() }
+                                badge: isMain ? router.allUnread : 0, isShown: sheetHeight <= 40 && scrub == nil) { isMain ? router.open(.messages) : router.back() }
                       .position(x: width - (isBeside ? 20 : 12) - CornerButtons.size.width / 2, y: bottom - CornerButtons.size.height / 2)
               }
               WatchTools(model: model, isMain: isMain, press: press, namesOnRight: press.center.x < width / 2,
@@ -241,7 +233,7 @@ struct WatchScreen: View {
               }
               .position(press.center)
               // 单独进来看的横屏视频：右上角放全屏入口（主流那条在频道栏旁边）
-              if !isMain, canTheater, isWideVideo, fold == nil, !hasStrip, !theater, !isClean, !showsPanel, !writes, sheetHeight <= 40 {
+              if !isMain, canTheater, isWideVideo, fold == nil, !hasStrip, !theater, !isClean, !showsPanel, sheetHeight <= 40 {
                   theaterEntry
                       .padding(.trailing, 14).padding(.top, safe.top + 2)
                       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -334,16 +326,16 @@ struct WatchScreen: View {
         .background { BarPress(press: press).ignoresSafeArea() }
         .onChange(of: ObjectIdentifier(model)) {
             // 换了一条流
-            showsPanel = false; showsTools = false; writes = false; readsAll = false; scrub = nil; isClean = false
+            showsPanel = false; showsTools = false; readsAll = false; scrub = nil; isClean = false
         }
         .onChange(of: isFront) { _, front in
             if !front {
-                showsPanel = false; showsTools = false; writes = false
+                showsPanel = false; showsTools = false
                 if theater { leaveTheater() } else { Orientation.shared.backToPortrait() }
             }
             syncAllow()
         }
-        .onChange(of: model.current?.id) { writes = false; readsAll = false; showsTools = false; isZoomed = false; if !theater { syncAllow() } }
+        .onChange(of: model.current?.id) { readsAll = false; showsTools = false; isZoomed = false; if !theater { syncAllow() } }
         .onDisappear { if isFront { Orientation.shared.backToPortrait() } }
         .onChange(of: showsPanel) { _, on in if on { showsTools = false } else { closePanel() } }
     }
@@ -369,7 +361,7 @@ struct WatchScreen: View {
             .scrollTargetBehavior(.paging)
             .scrollPosition(id: Binding(get: { router.stream }, set: { if let s = $0, isFront { router.stream = s } }))
             .scrollIndicators(.hidden)
-            .scrollDisabled(showsPanel || writes || showsTools || isClean)
+            .scrollDisabled(showsPanel || showsTools || isClean)
             .onScrollPhaseChange { old, phase, at in
                 isSwiping = phase == .interacting || phase == .decelerating
                 // 已经在最前面了还往右拉：回首页
@@ -422,14 +414,9 @@ struct WatchScreen: View {
     /// 半折时的进度和前后翻
     private func controls(_ post: Post) -> some View {
         HStack(spacing: 10) {
-            if writes {
-                DanmakuBar { try await model.pool.sendDanmaku($0) } close: { withAnimation(.smooth(duration: 0.3)) { writes = false } }
-            } else {
-                if !post.isGallery, post.live == nil { DanmakuSwitch(write: write).padding(.trailing, -20) }
-                GlassBar(post: post, model: model, isCompact: true, locksSpeed: locksSpeed, scrub: $scrub) {}
-                step("上一条", "chevron.up", -1).disabled(model.index == 0)
-                step("下一条", "chevron.down", 1)
-            }
+            GlassBar(post: post, model: model, isCompact: true, locksSpeed: locksSpeed, scrub: $scrub) {}
+            step("上一条", "chevron.up", -1).disabled(model.index == 0)
+            step("下一条", "chevron.down", 1)
         }
     }
 
@@ -496,31 +483,19 @@ struct WatchScreen: View {
         if let room = post.live { router.open(.live(room, "panel", glass)) } else { withAnimation(.smooth(duration: 0.4)) { showsPanel = true } }
     }
 
-    /// 面板收起来，玻璃条变成输入框
-    private func write() {
-        guard client.session == .signedIn else { router.showsLogin = true; return }
-        DanmakuSettings.shared.isOn = true
-        client.composeBegan()
-        showsPanel = false
-        withAnimation(.smooth(duration: 0.3)) { writes = true }
-    }
-
     private func tapped(_ post: Post, at point: CGPoint) -> Bool {
         if showsTools { showsTools = false; return true }
         if isClean { return false }
-        if writes { withAnimation(.smooth(duration: 0.3)) { writes = false }; return true }
         if showsPanel { withAnimation(.smooth(duration: 0.4)) { showsPanel = false }; return true }
         if let room = post.live { router.open(.live(room, "panel", glass)); return true }
         if captionHit.contains(point) { withAnimation(.smooth(duration: 0.3)) { readsAll.toggle() }; return true }
         return false
     }
 
-    private func like(_ post: Post, at point: CGPoint) {
+    /// 双击画面打开评论区
+    private func openComments(_ post: Post, _ point: CGPoint) {
         guard post.live == nil else { return }
-        guard client.session == .signedIn else { router.showsLogin = true; return }
-        hearts.pop(at: point)
-        Hearts.buzz()
-        Reactions.of(post).setLike(true, post, client: client, router: router)
+        opened(post)
     }
 
     // MARK: 全屏观看
