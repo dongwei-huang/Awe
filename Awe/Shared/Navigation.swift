@@ -221,4 +221,83 @@ extension View {
         }
         .animation(.smooth(duration: 0.25), value: resume.watched)
     }
+
+    /// 左缘右滑返回上一层。看视频、直播间隐藏了系统返回按钮，SwiftUI 会顺手关掉系统的右滑返回；
+    /// 这里在导航控制器上挂自己的左缘识别器，松手时直接退一层，不影响页面里的滑动和按钮。
+    func edgeSwipeBack(_ action: @escaping () -> Void) -> some View {
+        background(EdgeSwipeBack(action: action).frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true))
+    }
+}
+
+private struct EdgeSwipeBack: UIViewControllerRepresentable {
+    let action: () -> Void
+
+    func makeUIViewController(context: Context) -> Controller { Controller(action: action) }
+    func updateUIViewController(_ vc: Controller, context: Context) { vc.action = action }
+
+    final class Controller: UIViewController, UIGestureRecognizerDelegate {
+        var action: () -> Void
+        private weak var host: UINavigationController?
+        private var restorePopEnabled: Bool?
+        private lazy var edge: UIScreenEdgePanGestureRecognizer = {
+            let g = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(swiped(_:)))
+            g.edges = .left
+            g.maximumNumberOfTouches = 1
+            g.delegate = self
+            g.cancelsTouchesInView = false
+            return g
+        }()
+
+        init(action: @escaping () -> Void) {
+            self.action = action
+            super.init(nibName: nil, bundle: nil)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            install()
+        }
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            install()
+        }
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            uninstall()
+        }
+
+        private func install() {
+            guard let nav = navigationController else { return }
+            host = nav
+            if edge.view !== nav.view { nav.view.addGestureRecognizer(edge) }
+            if restorePopEnabled == nil { restorePopEnabled = nav.interactivePopGestureRecognizer?.isEnabled ?? true }
+            // 关掉系统自带的右滑，免得同一个手势退两层
+            nav.interactivePopGestureRecognizer?.isEnabled = false
+        }
+
+        private func uninstall() {
+            edge.view?.removeGestureRecognizer(edge)
+            if let restore = restorePopEnabled {
+                host?.interactivePopGestureRecognizer?.isEnabled = restore
+                restorePopEnabled = nil
+            }
+        }
+
+        @objc private func swiped(_ g: UIScreenEdgePanGestureRecognizer) {
+            guard g.state == .ended else { return }
+            let t = g.translation(in: g.view), v = g.velocity(in: g.view)
+            guard t.x > 0, abs(t.x) >= abs(t.y), t.x > 60 || v.x > 500 else { return }
+            action()
+        }
+
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard g === edge, let nav = navigationController else { return false }
+            return nav.viewControllers.count > 1 && nav.transitionCoordinator == nil
+        }
+
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            g === edge
+        }
+    }
 }

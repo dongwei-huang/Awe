@@ -10,6 +10,7 @@ enum LiveLineup { static var rooms: [LiveRoom] = [] }
 /// 直播间，上下滑换下一间
 struct LiveRoomScreen: View {
     @Environment(AweClient.self) private var client
+    @Environment(Router.self) private var router
     @State private var rooms: [LiveRoom]
     @State private var current: String
     @State private var position: ScrollPosition
@@ -57,6 +58,7 @@ struct LiveRoomScreen: View {
         // 抖音直播间不显示时间和电量，顶上整行留给主播和观众
         .toolbarVisibility(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden()
+        .edgeSwipeBack { router.back() }
         .statusBarHidden()
         .onDisappear { Orientation.shared.backToPortrait() }
         .task(id: current) { await more() }

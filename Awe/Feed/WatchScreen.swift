@@ -297,6 +297,7 @@ struct WatchScreen: View {
         }
         .immersive()
         .navigationBarBackButtonHidden()
+        .edgeSwipeBack { router.back() }
         .navigationBarTitleDisplayMode(.inline)
         .onGeometryChange(for: Bool.self) { max($0.safeAreaInsets.leading, $0.safeAreaInsets.trailing) > 40 } action: { hasStrip = $0; showsTools = false }
         .toolbar {
