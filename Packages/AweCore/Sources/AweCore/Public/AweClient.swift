@@ -22,6 +22,18 @@ public final class AweClient {
     /// App 推荐接口的直播卡片没有 web_rid，打不开直播间聊天；用直播推荐流补几张混进首页
     @ObservationIgnored private var homeLives: [Post] = []
     @ObservationIgnored private var homeLivesLoading = false
+    /// 账号兴趣与网页短内容缓存（默认 App 源用它们给匿名短视频排序）
+    @ObservationIgnored private var taste: RecommendTaste?
+    @ObservationIgnored private var tasteTask: Task<Void, Never>?
+    @ObservationIgnored private var tasteGeneration = 0
+    @ObservationIgnored private var tasteWebSeeds: [DYAweme] = []
+    @ObservationIgnored private var tasteLikes: [DYAweme] = []
+    @ObservationIgnored private var tasteHistory: [DYAweme] = []
+    @ObservationIgnored private var tasteExtras = false
+    @ObservationIgnored private var webShorts: [DYAweme] = []
+    @ObservationIgnored private var lastTasteFetch = Date.distantPast
+    @ObservationIgnored private var lastTasteAttempt = Date.distantPast
+    @ObservationIgnored private var lastExtrasAttempt = Date.distantPast
 
     private init() {
         NotificationCenter.default.addObserver(forName: .aweSessionChanged, object: nil, queue: .main) { [weak self] _ in
@@ -58,10 +70,12 @@ public final class AweClient {
             // 上次的资料先顶上，打开自己的主页不用干等
             if me == nil, let d = UserDefaults.standard.data(forKey: Self.meKey), let u = try? JSONDecoder().decode(DYUser.self, from: d) { show(u) }
             await loadMe()
+            scheduleTasteRefreshIfNeeded()
         } else { me = nil }
     }
 
     private func sessionChanged() async {
+        resetTaste()
         DYNativeCookies.invalidate()
         bridge.reload()
         Resume.clear()
@@ -71,7 +85,10 @@ public final class AweClient {
         UserDefaults.standard.removeObject(forKey: Self.meKey)
         session = await DYNativeCookies.loggedIn() ? .signedIn : .guest
         generation += 1
-        if session == .signedIn { await loadMe() }
+        if session == .signedIn {
+            await loadMe()
+            scheduleTasteRefreshIfNeeded()
+        }
     }
 
     /// 原生接口报「未登录」时核对一次：资料还读得到就是登录还在，只是这一下被拦或会话刚转。20 秒内不重复问
@@ -163,25 +180,164 @@ public final class AweClient {
         homeLives += lives.filter { !have.contains($0.id) }
     }
 
-    /// 推荐。默认用 App 的推荐流，拿不到才用网页的；设置里可以直接选网页。广告直接去掉
+    private func resetTaste() {
+        tasteTask?.cancel()
+        tasteTask = nil
+        tasteGeneration += 1
+        taste = nil
+        tasteWebSeeds = []
+        tasteLikes = []
+        tasteHistory = []
+        tasteExtras = false
+        webShorts = []
+        lastTasteFetch = .distantPast
+        lastTasteAttempt = .distantPast
+        lastExtrasAttempt = .distantPast
+    }
+
+    private func rebuildTaste() {
+        let t = RecommendTaste(web: tasteWebSeeds, liked: tasteLikes, history: tasteHistory)
+        taste = t
+        DYLiveModel.log("DDMIX 信号 作者=\(t.authors.count) 话题=\(t.tags.count) 音乐=\(t.music.count)")
+    }
+
+    private func ingestWeb(_ items: [DYAweme]) {
+        let seeds = items.filter { $0.live == nil && $0.isAd != true }
+        tasteWebSeeds = Array((tasteWebSeeds + seeds).suffix(40))
+        var known = Set(webShorts.map(\.id))
+        var added = 0
+        for item in seeds where RecommendTaste.isShort(item) && !known.contains(item.id) && !Seen.contains(Post(item)) {
+            known.insert(item.id)
+            webShorts.append(item)
+            added += 1
+        }
+        if webShorts.count > 24 { webShorts.removeFirst(webShorts.count - 24) }
+        rebuildTaste()
+        DYLiveModel.log("DDMIX 网页 取=\(items.count) 短=\(added) 缓冲=\(webShorts.count)")
+    }
+
+    private func takeWebShorts(limit: Int) -> [DYAweme] {
+        guard limit > 0 else { return [] }
+        var out: [DYAweme] = []
+        while out.count < limit, !webShorts.isEmpty {
+            let item = webShorts.removeFirst()
+            if RecommendTaste.isShort(item), !Seen.contains(Post(item)) { out.append(item) }
+        }
+        return out
+    }
+
+    private func refreshAccountTaste(generation gen: Int) async {
+        guard !Task.isCancelled, gen == tasteGeneration else { return }
+        do {
+            let page = try await bridge.fetchFeed()
+            guard !Task.isCancelled, gen == tasteGeneration else { return }
+            ingestWeb(page.items)
+            lastTasteFetch = .now
+            if !tasteExtras, Date.now.timeIntervalSince(lastExtrasAttempt) > 30 {
+                lastExtrasAttempt = .now
+                var got = false
+                if let likes = try? await bridge.myList(.like, cursor: "0") {
+                    guard !Task.isCancelled, gen == tasteGeneration else { return }
+                    tasteLikes = Array(likes.items.prefix(30))
+                    got = true
+                }
+                if let history = try? await bridge.myList(.history, cursor: "0") {
+                    guard !Task.isCancelled, gen == tasteGeneration else { return }
+                    tasteHistory = Array(history.items.prefix(30))
+                    got = true
+                }
+                guard !Task.isCancelled, gen == tasteGeneration else { return }
+                if got { tasteExtras = true }
+                rebuildTaste()
+                DYLiveModel.log("DDMIX 补充 喜欢=\(tasteLikes.count) 历史=\(tasteHistory.count) ok=\(got)")
+            }
+        } catch is CancellationError {
+        } catch {
+            DYLiveModel.log("DDMIX 后台失败 \(error.localizedDescription)")
+        }
+    }
+
+    private func scheduleTasteRefreshIfNeeded() {
+        guard session == .signedIn, FeedSource.current == .app, tasteTask == nil else { return }
+        let now = Date.now
+        let needs = taste == nil || webShorts.count < 4 || now.timeIntervalSince(lastTasteFetch) > 90
+        guard needs, now.timeIntervalSince(lastTasteAttempt) > 3 else { return }
+        lastTasteAttempt = now
+        let gen = tasteGeneration
+        tasteTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.refreshAccountTaste(generation: gen)
+            if self.tasteGeneration == gen { self.tasteTask = nil }
+        }
+    }
+
+    private func mixPosts(app: [DYAweme], web: [DYAweme], withLives: Bool) -> [Post] {
+        let ranked: (items: [DYAweme], matched: Int)
+        if let taste = taste { ranked = taste.rank(app) } else { ranked = (app, 0) }
+        let mixed = RecommendTaste.mix(ranked.items, web: web)
+        DYLiveModel.log("DDMIX app=\(app.count) 命中=\(ranked.matched) 网页短=\(web.count) 出=\(mixed.count)")
+        var posts = mixed.map(Post.init)
+        if withLives {
+            if homeLives.isEmpty { Task { await refillHomeLives() } }
+            if let live = homeLives.first {
+                homeLives.removeFirst()
+                posts.insert(live, at: min(2, posts.count))
+            }
+        }
+        return posts
+    }
+
+    /// 推荐：App 源保留竖屏短视频形态，登录后用账号 Web 推荐 / 喜欢 / 历史排序并混入网页短视频；
+    /// Web 源也过滤长视频，不够时用 App 短视频补足。拿不到才退回网页兜底
     public func recommended() async throws -> [Post] {
         if FeedSource.current == .app {
+            if session == .signedIn { scheduleTasteRefreshIfNeeded() }
             for _ in 0..<2 {
                 if let items = try? await HomeFeed.posts(), !items.isEmpty {
-                    var posts = items.map(Post.init)
-                    if homeLives.isEmpty { Task { await refillHomeLives() } }
-                    if let live = homeLives.first {
-                        homeLives.removeFirst()
-                        posts.insert(live, at: min(2, posts.count))
-                    }
-                    return posts
+                    let web = session == .signedIn ? takeWebShorts(limit: 4) : []
+                    return mixPosts(app: items, web: web, withLives: true)
                 }
                 try Task.checkCancellation()
             }
         }
         return try await wrap {
+            if FeedSource.current == .web {
+                if self.session == .signedIn {
+                    var failure: Error?
+                    for _ in 0..<2 {
+                        do {
+                            let page = try await self.bridge.fetchFeed()
+                            self.ingestWeb(page.items)
+                            if self.webShorts.count >= 4 { break }
+                        } catch {
+                            failure = error
+                            break
+                        }
+                        try Task.checkCancellation()
+                    }
+                    let app = (try? await HomeFeed.posts()) ?? []
+                    let web = self.takeWebShorts(limit: 6)
+                    let posts = self.mixPosts(app: app, web: web, withLives: false)
+                    if !posts.isEmpty { return posts }
+                    if let failure { throw failure }
+                    return []
+                }
+                var failure: Error?
+                for _ in 0..<3 {
+                    do {
+                        let items = try await self.bridge.fetchFeed().items.filter { RecommendTaste.isShort($0) }
+                        if !items.isEmpty { return items.map(Post.init) }
+                    } catch {
+                        failure = error
+                        break
+                    }
+                    try Task.checkCancellation()
+                }
+                if let failure { throw failure }
+                return ((try? await HomeFeed.posts()) ?? []).map(Post.init)
+            }
             for _ in 0..<3 {
-                let items = try await self.bridge.fetchFeed().items.filter { $0.isAd != true }
+                let items = try await self.bridge.fetchFeed().items.filter { RecommendTaste.isShort($0) }
                 if !items.isEmpty { return items.map(Post.init) }
             }
             return []

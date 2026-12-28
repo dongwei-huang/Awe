@@ -33,7 +33,7 @@ struct SettingsScreen: View {
                         Task { await router.recommended.renew() }
                     }
                 } footer: {
-                    Text("App 以竖屏短视频为主，不按账号推荐。\nWeb 登录后按账号推荐，横屏长视频较多。")
+                    Text("App 竖屏短视频为主：登录后结合账号兴趣排序，过滤 3 分钟以上长视频。\nWeb 按账号推荐：同样只留 3 分钟内短视频，不够时用 App 源补足。")
                 }
                 Section("清晰度") {
                     picker("Wi-Fi", $wifi) { QualityPreference[cellular: false] = $0 }

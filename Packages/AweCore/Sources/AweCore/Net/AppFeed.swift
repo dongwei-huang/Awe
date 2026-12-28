@@ -72,6 +72,94 @@ public enum FeedSource: String, CaseIterable, Sendable {
     }
 }
 
+/// 账号兴趣：从登录态 Web 推荐、喜欢、历史里提取作者 / 话题 / 音乐，给匿名 App 短视频排序
+struct RecommendTaste {
+    private(set) var authors: [String: Double] = [:]
+    private(set) var tags: [String: Double] = [:]
+    private(set) var music: [String: Double] = [:]
+    var hasSignal: Bool { !authors.isEmpty || !tags.isEmpty || !music.isEmpty }
+
+    init(web: [DYAweme] = [], liked: [DYAweme] = [], history: [DYAweme] = []) {
+        add(web, weight: 1.0)
+        add(liked, weight: 1.6)
+        add(history, weight: 1.3)
+    }
+
+    private mutating func add(_ items: [DYAweme], weight: Double) {
+        for a in items where a.live == nil && a.isAd != true {
+            if let id = Self.authorKey(a.author) {
+                let followed = (a.author.follow ?? 0) > 0 ? 1.0 : 0.0
+                let liked = (a.userDigged ?? 0) > 0 ? 1.0 : 0.0
+                authors[id, default: 0] += weight + followed + liked
+            }
+            for t in a.hashtagNames ?? [] {
+                let k = Self.norm(t)
+                if !k.isEmpty { tags[k, default: 0] += weight }
+            }
+            let m = Self.norm(a.music)
+            if !m.isEmpty { music[m, default: 0] += weight }
+        }
+    }
+
+    private static func norm(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+
+    private static func authorKey(_ a: DYAweme.Author) -> String? {
+        if let s = a.secUid, !s.isEmpty { return "s:" + s }
+        if let u = a.uid, !u.isEmpty { return "u:" + u }
+        let n = norm(a.name)
+        return n.isEmpty ? nil : "n:" + n
+    }
+
+    func score(_ a: DYAweme) -> Double {
+        guard hasSignal else { return 0 }
+        var score = 0.0
+        if let id = Self.authorKey(a.author) {
+            if let w = authors[id] { score += 4.0 + min(w, 6.0) }
+            if (a.author.follow ?? 0) > 0 { score += 1.2 }
+        }
+        var tagHit = 0.0
+        for t in Set((a.hashtagNames ?? []).map { Self.norm($0) }) where !t.isEmpty {
+            if let w = tags[t] { tagHit += 1.5 + min(w, 3.0) }
+        }
+        score += min(tagHit, 7.0)
+        let m = Self.norm(a.music)
+        if !m.isEmpty, let w = music[m] { score += 2.0 + min(w, 3.0) }
+        return score
+    }
+
+    func rank(_ items: [DYAweme]) -> (items: [DYAweme], matched: Int) {
+        guard hasSignal else { return (items, 0) }
+        let scored = items.enumerated().map { (offset: $0.offset, item: $0.element, score: self.score($0.element)) }
+        let matched = scored.filter { $0.score > 0 }.count
+        let sorted = scored.sorted { a, b in
+            if a.score != b.score { return a.score > b.score }
+            return a.offset < b.offset
+        }.map { $0.item }
+        return (sorted, matched)
+    }
+
+    /// 只留 3 分钟内的竖屏视频，过滤广告、图文和直播卡片
+    static func isShort(_ a: DYAweme) -> Bool {
+        guard a.isAd != true, a.live == nil, a.images.isEmpty else { return false }
+        return a.duration > 0 && a.duration <= HomeFeed.longest
+    }
+
+    /// 网页短内容和 App 短内容混排：网页短内容每三条插一条，其余用 App 排序结果补足
+    static func mix(_ app: [DYAweme], web: [DYAweme]) -> [DYAweme] {
+        var ids = Set<String>()
+        let a = app.filter { ids.insert($0.id).inserted }
+        var w: [DYAweme] = []
+        for item in web where ids.insert(item.id).inserted { w.append(item) }
+        var out = a
+        let front = Array(w.prefix(4))
+        for (i, item) in front.enumerated() {
+            out.insert(item, at: min(out.count, i * 3))
+        }
+        if w.count > front.count { out.append(contentsOf: w.dropFirst(front.count)) }
+        return out
+    }
+}
+
 /// 推荐：抖音 App 首页那条流，竖屏短视频为主。网页的推荐一半是十分钟以上的横屏长视频。
 /// 匿名的，不按账号的喜好推。里面的直播卡片没有拉流地址，不要
 enum HomeFeed {
