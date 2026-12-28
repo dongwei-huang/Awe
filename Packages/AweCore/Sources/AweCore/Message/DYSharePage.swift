@@ -23,21 +23,29 @@ enum DYSharePage {
         try await ready(web, url: url, work: work)
         let t0 = Date()
         var state = "unconfirmed"
+        var detail = ""
         if let raw = try? await web.callAsyncJavaScript("return JSON.stringify(await window.__ddNativeForward.send(expected, recipient, note));",
                                                         arguments: ["expected": work, "recipient": recipient, "note": note], contentWorld: .page) as? String,
-           let o = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: String] {
-            state = o["state"] == "sent" && o["source"] != "callback" ? "unconfirmed" : o["state"] ?? "unconfirmed"
+           let o = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] {
+            let rawState = o["state"] as? String ?? "unconfirmed"
+            let source = o["source"] as? String ?? ""
+            state = rawState == "sent" && source != "callback" ? "unconfirmed" : rawState
+            detail = " src=\(source.isEmpty ? "-" : source)" + ["code", "why", "toast", "keys"].compactMap { k in
+                (o[k] as? String).flatMap { $0.isEmpty ? nil : " \(k)=\($0)" }
+            }.joined()
         }
         // 分享框发完和网页发私信一样会换 sessionid，作废原生 cookie，免得接着轮询用旧的被判 session 异常
         DYNativeCookies.invalidate()
-        DYLiveModel.log("DDFORWARD send=\(state) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
+        DYLiveModel.log("DDFORWARD send=\(state)\(detail) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
         if ["unconfirmed", "note-rejected", "note-unconfirmed"].contains(state) { unconfirmed.insert(once) }
         switch state {
         case "sent": return
         case "note-unavailable": throw AweError.failed("暂时无法附带留言")
         case "note-rejected": throw AweError.failed("视频已发送，留言发送失败")
         case "note-unconfirmed": throw AweError.failed("视频已发送，留言可能未送达")
-        case "rejected": throw AweError.failed("分享失败，请稍后重试")
+        case "rejected":
+            if await !AweClient.shared.stillSignedIn() { throw AweError.needsLogin }
+            throw AweError.failed("分享失败，请稍后重试")
         case "missing-recipient": throw AweError.failed("暂时无法分享给对方")
         case "login": throw AweError.needsLogin
         case "not-ready", "wrong-work", "empty": throw AweError.failed("发送失败，请稍后重试")
@@ -48,11 +56,13 @@ enum DYSharePage {
     /// 等分享框里的联系人出来
     private static func ready(_ web: WKWebView, url: URL, work: String) async throws {
         var asked = false
+        var last = "none"
         for round in 0..<100 {
             if page.failed || page.web !== web { throw AweError.failed("网络连接失败") }
             if web.url?.lastPathComponent == work,
                let raw = try? await web.evaluateJavaScript(DYWebScripts.openSharePanel) as? String,
                let state = (try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: String])?["state"] {
+                last = state
                 if state == "login" { throw AweError.needsLogin }
                 if state == "ready",
                    let s = try? await web.callAsyncJavaScript("return window.__ddNativeForward.read(expected).state;", arguments: ["expected": work], contentWorld: .page) as? String,
@@ -69,6 +79,7 @@ enum DYSharePage {
             }
             try? await Task.sleep(for: .milliseconds(300))
         }
+        DYLiveModel.log("DDFORWARD ready timeout last=\(last)")
         throw AweError.failed("发送失败，请稍后重试")
     }
 }

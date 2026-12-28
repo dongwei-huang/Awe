@@ -67,6 +67,7 @@ public final class AweClient {
         Resume.clear()
         Inbox.shared.reset()
         me = nil
+        loginChecked = (.distantPast, true)
         UserDefaults.standard.removeObject(forKey: Self.meKey)
         session = await DYNativeCookies.loggedIn() ? .signedIn : .guest
         generation += 1
@@ -460,6 +461,8 @@ public final class AweClient {
         } catch {
             guard case AweError.needsLogin = AweError.from(error) else { return AweError.failed("网络不稳定，请重试") }
             DYLiveModel.log("DDSESSION 抖音已经不认这次登录")
+            // 服务端已作废这次登录：顺手清掉本机失效 cookie，界面回到未登录，别再拿死会话反复弹登录
+            try? await signOut(localOnly: true)
             return AweError.needsLogin
         }
     }

@@ -311,18 +311,34 @@ enum DYWebScripts {
               if (!textMessage || JSON.parse(textMessage.content).text !== note) return {state: 'note-unavailable'};
             } catch (_) { return {state: 'note-unavailable'}; }
           }
+          const pageWords = () => {
+            try {
+              const lines = String(document.body?.innerText || '').split('\n').map(s => s.trim()).filter(Boolean);
+              return [...new Set(lines.filter(s => s.length <= 60 && /失败|异常|稍后|频繁|登录|验证|限制|无法|不能|风险/.test(s)))].slice(0, 6).join(' | ').slice(0, 200);
+            } catch (_) { return ''; }
+          };
+          const detail = (response, started) => {
+            const r = response && typeof response === 'object' ? response : {};
+            return {
+              elapsed_ms: String(Date.now() - started),
+              why: String(r.status_msg ?? r.statusMsg ?? r.message ?? r.msg ?? r.toast ?? r.toast_content ?? r.err_msg ?? '').slice(0, 120),
+              code: String(r.status_code ?? r.statusCode ?? r.code ?? r.err_code ?? r.error_code ?? '').slice(0, 24),
+              keys: Object.keys(r).slice(0, 16).join(','),
+              toast: pageWords(),
+            };
+          };
           const videoResult = await new Promise(resolve => {
             let complete = false;
             const started = Date.now();
-            const finish = (state, source) => {
+            const finish = (state, source, response) => {
               if (complete) return;
               complete = true; clearTimeout(timer);
-              resolve({state, source, elapsed_ms: String(Date.now() - started)});
+              resolve({state, source, ...detail(response, started)});
             };
             const timer = setTimeout(() => finish('unconfirmed', 'timeout'), 20000);
             try {
               const pending = snapshot.confirm(user, kind(user) === 2 ? 'group' : 'user', snapshot.list,
-                response => finish(response?.success === true ? 'sent' : response?.success === false ? 'rejected' : 'unconfirmed', 'callback'));
+                response => finish(response?.success === true ? 'sent' : response?.success === false ? 'rejected' : 'unconfirmed', 'callback', response));
               // 精确列表层的第四参由官方afterSend/onSendFinished调用，兼容新旧SDK。
               // Promise完成只代表函数返回，不是发送成功。
               Promise.resolve(pending).catch(() => finish('unconfirmed', 'exception'));
@@ -333,17 +349,19 @@ enum DYWebScripts {
           // adapter. Never repeat the video if the note fails or times out.
           return await new Promise(resolve => {
             let complete = false;
-            const finish = (state, source) => {
+            const started = Date.now();
+            const finish = (state, source, response) => {
               if (complete) return;
-              complete = true; clearTimeout(timer); resolve({state, source});
+              complete = true; clearTimeout(timer); resolve({state, source, ...detail(response, started)});
             };
             const timer = setTimeout(() => finish('note-unconfirmed', 'timeout'), 20000);
             try {
               const target = kind(user) === 2 ? {conversationId: identifier(user.uid)} : {uid: identifier(user.uid)};
               const pending = official.adapter.sendMessage({...target, conversationType: kind(user), messageInfo: textMessage,
                 options: {enter_method: 'share_board', beforeSend: () => {}, afterSend: result => {
-                  const success = result?.[0]?.[0]?.res?.success;
-                  finish(success === true ? 'sent' : success === false ? 'note-rejected' : 'note-unconfirmed', 'callback');
+                  const response = result?.[0]?.[0]?.res;
+                  const success = response?.success;
+                  finish(success === true ? 'sent' : success === false ? 'note-rejected' : 'note-unconfirmed', 'callback', response);
                 }}});
               Promise.resolve(pending).catch(() => finish('note-unconfirmed', 'exception'));
             } catch (_) { finish('note-unconfirmed', 'exception'); }
