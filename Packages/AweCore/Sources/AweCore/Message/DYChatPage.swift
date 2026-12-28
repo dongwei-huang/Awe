@@ -82,6 +82,8 @@ enum DYChatPage {
                                                          contentWorld: .page)) as? String ?? "js-error"
         guard opened == "ok" else { return .notSent("open-" + opened) }
         let r = await body(web, key)
+        // 网页发完私信和分享框一样会换 sessionid：立刻作废原生 cookie 缓存，别让后续原生请求拿旧会话被判异常
+        DYNativeCookies.invalidate()
         DYLiveModel.log("DDCHATWEB \(r) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
         return r
     }

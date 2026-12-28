@@ -130,6 +130,7 @@ extension DouyinBridge {
     """#
 
     static let searchGeneralJS = searchUserMap + #"""
+    if (typeof sdkReady === 'function') await sdkReady(6000);
     const r = await req('GET', '/aweme/v1/web/general/search/single/?' + sq('aweme_general'));
     const d = parse(r.t) || {};
     const data = Array.isArray(d.data) ? d.data : [];
@@ -140,6 +141,7 @@ extension DouyinBridge {
     """#
 
     static let searchUserJS = searchUserMap + #"""
+    if (typeof sdkReady === 'function') await sdkReady(6000);
     const r = await req('GET', '/aweme/v1/web/discover/search/?' + sq('aweme_user_web'));
     const d = parse(r.t) || {};
     const items = (d.user_list || []).map(u => uumap(u && u.user_info)).filter(Boolean);
@@ -147,6 +149,7 @@ extension DouyinBridge {
     """#
 
     static let searchLiveJS = searchUserMap + #"""
+    if (typeof sdkReady === 'function') await sdkReady(6000);
     const r = await req('GET', '/aweme/v1/web/live/search/?' + sq('aweme_live'));
     const d = parse(r.t) || {};
     const items = (d.data || []).map(x => x && x.lives).filter(Boolean).map(l => {

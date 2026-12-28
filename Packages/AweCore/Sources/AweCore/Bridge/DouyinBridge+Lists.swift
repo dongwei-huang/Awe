@@ -133,6 +133,7 @@ extension DouyinBridge {
             throw DYError.bad(js == Self.searchJS ? DYSearchGate.loginRequiredMessage : "抖音未登录：请在「我的」中登录后重试")
         }
         if js == Self.searchJS, p.status < 0 {
+            DYLiveModel.log("DDSEARCH tab=video fail status=\(p.status)")
             throw DYError.bad(p.status == -2 || p.status == -3 ? "搜索请求超时，请稍后重试" : "搜索连接失败，请稍后重试")
         }
         guard p.status == 200 else { throw DYError.blocked("HTTP \(p.status)") }
@@ -219,9 +220,15 @@ extension DouyinBridge {
 
     /// 视频分类搜索：在隐藏网页里跑（DYNativeJS.isPageOnly），按 cursor 翻页
     func search(_ kw: String, offset: String) async throws -> (items: [DYAweme], cursor: String, hasMore: Bool) {
-        let r = try await list(Self.searchJS, ["kw": kw, "cursor": offset])
-        DYLiveModel.log("DDSEARCH tab=video off=\(offset.split(separator: "|").first ?? "") sid=\(offset.contains("|") ? 1 : 0) n=\(r.items.count) more=\(r.hasMore)")
-        return r
+        let t0 = Date()
+        do {
+            let r = try await list(Self.searchJS, ["kw": kw, "cursor": offset])
+            DYLiveModel.log("DDSEARCH tab=video off=\(offset.split(separator: "|").first ?? "") sid=\(offset.contains("|") ? 1 : 0) n=\(r.items.count) more=\(r.hasMore)")
+            return r
+        } catch {
+            DYLiveModel.log("DDSEARCH tab=video fail ms=\(Int(Date().timeIntervalSince(t0) * 1000)) \(error.localizedDescription)")
+            throw error
+        }
     }
 
     /// 抖音热搜
@@ -756,6 +763,7 @@ extension DouyinBridge {
     """#
 
     static let searchJS = listTail + #"""
+    if (typeof sdkReady === 'function') await sdkReady(6000);
     // 游标「offset|search_id」：第二页起带第一页的 search_id（同网页版翻页），否则抖音回 verify_check
     const [off, sid] = String(cursor || '0').split('|');
     const r = await req('GET', '/aweme/v1/web/search/item/?' + q(Object.assign({ search_channel: 'aweme_video_web', keyword: kw, search_source: 'normal_search',

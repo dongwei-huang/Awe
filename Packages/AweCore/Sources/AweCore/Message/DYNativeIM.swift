@@ -520,17 +520,24 @@ final class DYNativeIM {
         DYLiveModel.log("DDNATIVEIM cmd=\(cmd.rawValue) status=\(status) msg=\(safeMsg) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
         if status != 0 {
             // 网页发私信后抖音会换 sessionid，原生这次用的还是旧 cookie，才被判 session 异常。
-            // 换上网页里的新 cookie 重试一次，真掉登录了第二次还会报，再抛 noLogin
+            // 换上网页里的新 cookie 重试一次；cookie 同步可能稍晚，多等两下再读。真掉登录了第二次还会报，再抛 noLogin
             if msg.lowercased().contains("session") {
                 let old = ck.map["sessionid"] ?? ""
-                DYNativeCookies.invalidate()
+                let fps0 = await DYNativeCookies.sessionFingerprints()
+                DYLiveModel.log("DDSESSION im cmd=\(cmd.rawValue) session-error cookies=\(fps0)")
                 if !retried {
-                    let fresh = await DYNativeCookies.load(maxAge: 0)
-                    if !(fresh.map["sessionid"] ?? "").isEmpty, fresh.map["sessionid"] != old {
-                        DYLiveModel.log("DDNATIVEIM cmd=\(cmd.rawValue) session 过期，换新 cookie 重试")
-                        return try await call(cmd, payload, identity: identity, retried: true)
+                    for delay in [0.0, 0.5, 1.5] {
+                        if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+                        DYNativeCookies.invalidate()
+                        let fresh = await DYNativeCookies.load(maxAge: 0)
+                        if !(fresh.map["sessionid"] ?? "").isEmpty, fresh.map["sessionid"] != old {
+                            DYLiveModel.log("DDNATIVEIM cmd=\(cmd.rawValue) session 过期，换新 cookie 重试")
+                            return try await call(cmd, payload, identity: identity, retried: true)
+                        }
                     }
                 }
+                let fps1 = await DYNativeCookies.sessionFingerprints()
+                DYLiveModel.log("DDSESSION im cmd=\(cmd.rawValue) cookie-unchanged cookies=\(fps1)")
                 throw DYIMError.noLogin
             }
             throw DYIMError.rejected("\(status) \(safeMsg)")

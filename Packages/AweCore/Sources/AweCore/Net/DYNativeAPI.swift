@@ -158,6 +158,19 @@ enum DYNativeCookies {
         let m = await load().map
         return !(m["sessionid"] ?? m["sessionid_ss"] ?? "").isEmpty
     }
+
+    /// 只给诊断日志看：网页发过消息后 sessionid 可能换新/换域，记下各 cookie 的域、路径和不可逆短指纹
+    static func sessionFingerprints() async -> String {
+        func fp(_ s: String) -> String {
+            var h: UInt32 = 2166136261
+            for b in s.utf8 { h = (h ^ UInt32(b)) &* 16777619 }
+            return String(h, radix: 16)
+        }
+        let all = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
+        let hits = all.filter { $0.name.hasPrefix("sessionid") || $0.name.hasPrefix("sid_guard") || $0.name == "sid_tt" }
+            .map { "\($0.name)@\($0.domain)\($0.path)=\(fp($0.value))" }.sorted()
+        return hits.isEmpty ? "-" : hits.joined(separator: ",")
+    }
 }
 
 extension DYNative {
