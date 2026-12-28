@@ -1,0 +1,26 @@
+workflows:
+  ios-unsigned:
+    name: Awe unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+    scripts:
+      - name: Select Xcode 27
+        script: |
+          set -e
+          APP=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "$APP" ]; then sudo xcode-select -s "$APP"; fi
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          case "$(xcodebuild -version | awk '/^Xcode /{print $2}')" in
+            27.*) ;;
+            *) echo "Need Xcode 27.1+, found $(xcodebuild -version | head -1)"; exit 1 ;;
+          esac
+      - name: Build unsigned IPA
+        script: |
+          set -e
+          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+          sh scripts/build-ipa.sh
+    artifacts:
+      - build/Awe.ipa
