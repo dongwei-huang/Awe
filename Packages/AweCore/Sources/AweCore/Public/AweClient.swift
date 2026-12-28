@@ -19,6 +19,9 @@ public final class AweClient {
 
     @ObservationIgnored let bridge = DouyinBridge()
     @ObservationIgnored private var lastReported: String?
+    /// App 推荐接口的直播卡片没有 web_rid，打不开直播间聊天；用直播推荐流补几张混进首页
+    @ObservationIgnored private var homeLives: [Post] = []
+    @ObservationIgnored private var homeLivesLoading = false
 
     private init() {
         NotificationCenter.default.addObserver(forName: .aweSessionChanged, object: nil, queue: .main) { [weak self] _ in
@@ -149,11 +152,31 @@ public final class AweClient {
 
     // MARK: 信息流
 
+    /// 混进 App 推荐流的直播卡片从直播推荐流拿，带 web_rid 和拉流地址
+    private func refillHomeLives() async {
+        guard !homeLivesLoading else { return }
+        homeLivesLoading = true
+        defer { homeLivesLoading = false }
+        guard let lives = try? await livePosts(reset: false), !lives.isEmpty else { return }
+        let have = Set(homeLives.map(\.id))
+        homeLives += lives.filter { !have.contains($0.id) }
+    }
+
     /// 推荐。默认用 App 的推荐流，拿不到才用网页的；设置里可以直接选网页。广告直接去掉
     public func recommended() async throws -> [Post] {
-        for _ in 0..<(FeedSource.current == .app ? 2 : 0) {
-            if let items = try? await HomeFeed.posts(), !items.isEmpty { return items.map(Post.init) }
-            try Task.checkCancellation()
+        if FeedSource.current == .app {
+            for _ in 0..<2 {
+                if let items = try? await HomeFeed.posts(), !items.isEmpty {
+                    var posts = items.map(Post.init)
+                    if homeLives.isEmpty { Task { await refillHomeLives() } }
+                    if let live = homeLives.first {
+                        homeLives.removeFirst()
+                        posts.insert(live, at: min(2, posts.count))
+                    }
+                    return posts
+                }
+                try Task.checkCancellation()
+            }
         }
         return try await wrap {
             for _ in 0..<3 {
