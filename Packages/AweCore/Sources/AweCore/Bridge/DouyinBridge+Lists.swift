@@ -221,9 +221,10 @@ extension DouyinBridge {
     /// 视频分类搜索：在隐藏网页里跑（DYNativeJS.isPageOnly），按 cursor 翻页
     func search(_ kw: String, offset: String) async throws -> (items: [DYAweme], cursor: String, hasMore: Bool) {
         let t0 = Date()
+        DYLiveModel.log("DDSEARCH tab=video start off=\(offset.split(separator: "|").first ?? "") len=\(kw.count)")
         do {
             let r = try await list(Self.searchJS, ["kw": kw, "cursor": offset])
-            DYLiveModel.log("DDSEARCH tab=video off=\(offset.split(separator: "|").first ?? "") sid=\(offset.contains("|") ? 1 : 0) n=\(r.items.count) more=\(r.hasMore)")
+            DYLiveModel.log("DDSEARCH tab=video off=\(offset.split(separator: "|").first ?? "") sid=\(offset.contains("|") ? 1 : 0) n=\(r.items.count) more=\(r.hasMore) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
             return r
         } catch {
             DYLiveModel.log("DDSEARCH tab=video fail ms=\(Int(Date().timeIntervalSince(t0) * 1000)) \(error.localizedDescription)")

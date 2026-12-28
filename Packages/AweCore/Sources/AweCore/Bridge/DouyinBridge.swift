@@ -686,6 +686,9 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
         }
     }
 
+    /// 页面读请求（搜索等）在 Swift 侧的总超时：页面里 setTimeout 被系统节流或 evaluate 本身卡住时，别让 UI 一直转圈
+    private static let pageReadTimeout: Double = 24
+
     /// 在抖音页面里发请求（页面 SDK 自动签名），JS 端把大 JSON 裁成精简结构再回传
     func call(_ body: String, args: [String: Any], attempts: Int = 3) async throws -> Data {
         let isWrite = DYNativeJS.isWrite(body)
@@ -715,8 +718,24 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
             // 刚重开的页面等安全 SDK 接管后再发，否则请求不带签名
             if revived { await waitWriteHooks(seconds: 6) }
             do {
+                let script = Self.requestJS + body
+                let r: Any
+                if isWrite {
+                    r = try await web.callAsyncJavaScript(script, arguments: args, contentWorld: .page)
+                } else {
+                    let w = web
+                    let value: String? = await Self.firstWithin(Self.pageReadTimeout) {
+                        do {
+                            return try await w.callAsyncJavaScript(script, arguments: args, contentWorld: .page) as? String
+                        } catch {
+                            DYLiveModel.log("DDPAGE js-error \((error as NSError).userInfo["WKJavaScriptExceptionMessage"] ?? error.localizedDescription)")
+                            return nil
+                        }
+                    }
+                    guard let value else { throw DYError.bad("请求超时，请稍后重试") }
+                    r = value
+                }
                 // 大响应（如消息列表 ~150KB）冷网络下求值慢，失败时记录真实错误码便于定位
-                let r = try await web.callAsyncJavaScript(Self.requestJS + body, arguments: args, contentWorld: .page)
                 guard let s = r as? String, let d = s.data(using: .utf8) else { throw DYError.bad("返回为空") }
                 return d
             } catch {
