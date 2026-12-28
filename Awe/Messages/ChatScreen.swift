@@ -60,7 +60,7 @@ struct ChatScreen: View {
         }
         .navigationTitle(chat.conversation.name)
         .navigationBarTitleDisplayMode(.inline)
-        .edgeSwipeBack { router.back() }
+        .swipeBack { router.back() }
         .toolbar {
             // 名字旁边带着火花，和列表里一样
             ToolbarItem(placement: .title) {

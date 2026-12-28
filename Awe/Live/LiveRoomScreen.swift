@@ -58,7 +58,7 @@ struct LiveRoomScreen: View {
         // 抖音直播间不显示时间和电量，顶上整行留给主播和观众
         .toolbarVisibility(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden()
-        .edgeSwipeBack { router.back() }
+        .swipeBack { router.back() }
         .statusBarHidden()
         .onDisappear { Orientation.shared.backToPortrait() }
         .task(id: current) { await more() }

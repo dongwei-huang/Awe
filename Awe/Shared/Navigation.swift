@@ -222,33 +222,38 @@ extension View {
         .animation(.smooth(duration: 0.25), value: resume.watched)
     }
 
-    /// 左缘右滑返回上一层。看视频、直播间隐藏了系统返回按钮，SwiftUI 会顺手关掉系统的右滑返回；
-    /// 这里在导航控制器上挂自己的左缘识别器，松手时直接退一层，不影响页面里的滑动和按钮。
-    func edgeSwipeBack(_ action: @escaping () -> Void) -> some View {
-        background(EdgeSwipeBack(action: action).frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true))
+    /// 全屏右滑返回上一层。看视频、直播间隐藏了系统返回按钮，SwiftUI 会顺手关掉系统的右滑返回；
+    /// 这里在导航控制器上挂自己的横向识别器，屏幕任意位置向右滑松手就退一层。
+    /// 底部控件/输入区、输入框内、以及还能往右翻的图集页不抢手势。
+    func swipeBack(enabled: Bool = true, _ action: @escaping () -> Void) -> some View {
+        background(SwipeBack(enabled: enabled, action: action).frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true))
     }
 }
 
-private struct EdgeSwipeBack: UIViewControllerRepresentable {
+private struct SwipeBack: UIViewControllerRepresentable {
+    let enabled: Bool
     let action: () -> Void
 
-    func makeUIViewController(context: Context) -> Controller { Controller(action: action) }
-    func updateUIViewController(_ vc: Controller, context: Context) { vc.action = action }
+    func makeUIViewController(context: Context) -> Controller { Controller(enabled: enabled, action: action) }
+    func updateUIViewController(_ vc: Controller, context: Context) { vc.enabled = enabled; vc.action = action }
 
     final class Controller: UIViewController, UIGestureRecognizerDelegate {
+        var enabled: Bool
         var action: () -> Void
         private weak var host: UINavigationController?
         private var restorePopEnabled: Bool?
-        private lazy var edge: UIScreenEdgePanGestureRecognizer = {
-            let g = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(swiped(_:)))
-            g.edges = .left
+        /// 这次手势从哪个横向滚动视图里开始（图集翻页）
+        private weak var startScroll: UIScrollView?
+        private lazy var swipe: UIPanGestureRecognizer = {
+            let g = UIPanGestureRecognizer(target: self, action: #selector(swiped(_:)))
             g.maximumNumberOfTouches = 1
             g.delegate = self
             g.cancelsTouchesInView = false
             return g
         }()
 
-        init(action: @escaping () -> Void) {
+        init(enabled: Bool, action: @escaping () -> Void) {
+            self.enabled = enabled
             self.action = action
             super.init(nibName: nil, bundle: nil)
         }
@@ -268,36 +273,62 @@ private struct EdgeSwipeBack: UIViewControllerRepresentable {
         }
 
         private func install() {
-            guard let nav = navigationController else { return }
+            guard enabled, let nav = navigationController else { uninstall(); return }
             host = nav
-            if edge.view !== nav.view { nav.view.addGestureRecognizer(edge) }
+            if swipe.view !== nav.view { nav.view.addGestureRecognizer(swipe) }
             if restorePopEnabled == nil { restorePopEnabled = nav.interactivePopGestureRecognizer?.isEnabled ?? true }
             // 关掉系统自带的右滑，免得同一个手势退两层
             nav.interactivePopGestureRecognizer?.isEnabled = false
         }
 
         private func uninstall() {
-            edge.view?.removeGestureRecognizer(edge)
+            swipe.view?.removeGestureRecognizer(swipe)
             if let restore = restorePopEnabled {
                 host?.interactivePopGestureRecognizer?.isEnabled = restore
                 restorePopEnabled = nil
             }
         }
 
-        @objc private func swiped(_ g: UIScreenEdgePanGestureRecognizer) {
+        @objc private func swiped(_ g: UIPanGestureRecognizer) {
             guard g.state == .ended else { return }
             let t = g.translation(in: g.view), v = g.velocity(in: g.view)
-            guard t.x > 0, abs(t.x) >= abs(t.y), t.x > 60 || v.x > 500 else { return }
+            guard t.x > 0, abs(t.x) >= abs(t.y) else { return }
+            guard t.x > 70 || v.x > 500 else { return }
             action()
         }
 
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard g === swipe, enabled, let root = swipe.view else { return false }
+            startScroll = nil
+            // 输入框里横向拖是指光标/选字，不返回
+            var v: UIView? = touch.view
+            while let cur = v {
+                if cur is UITextView || cur is UITextField { return false }
+                v = cur.superview
+            }
+            // 底部控制区（进度条、输入条）不抢
+            let at = touch.location(in: root)
+            if at.y > root.bounds.height - 120 { return false }
+            var s: UIView? = touch.view
+            while let cur = s, cur !== root {
+                if let scroll = cur as? UIScrollView { startScroll = scroll; break }
+                s = cur.superview
+            }
+            return true
+        }
+
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-            guard g === edge, let nav = navigationController else { return false }
-            return nav.viewControllers.count > 1 && nav.transitionCoordinator == nil
+            guard g === swipe, enabled, let nav = navigationController else { return false }
+            guard nav.viewControllers.count > 1, nav.transitionCoordinator == nil else { return false }
+            let v = swipe.velocity(in: swipe.view)
+            guard v.x > 0, v.x > abs(v.y) * 1.3 else { return false }
+            // 图集还在后面几张时，往右滑是翻上一张，不返回
+            if let s = startScroll, s.contentSize.width > s.bounds.width + 1, s.contentOffset.x > 1 { return false }
+            return true
         }
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            g === edge
+            g === swipe || other === swipe
         }
     }
 }
