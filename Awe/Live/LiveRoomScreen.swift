@@ -302,7 +302,7 @@ private struct LivePage: View {
 
     @ViewBuilder private func audience(_ faces: Int) -> some View {
         let viewers = chat.viewers.prefix(faces)
-        let count = chat.online.map(\.short) ?? room.viewers
+        let count = chat.online.map { String($0) } ?? room.viewers
         if !count.isEmpty {
             HStack(spacing: 7) {
                 if !viewers.isEmpty {
