@@ -30,7 +30,7 @@ enum DYSharePage {
             let rawState = o["state"] as? String ?? "unconfirmed"
             let source = o["source"] as? String ?? ""
             state = rawState == "sent" && source != "callback" ? "unconfirmed" : rawState
-            detail = " src=\(source.isEmpty ? "-" : source)" + ["code", "why", "toast", "keys"].compactMap { k in
+            detail = " src=\(source.isEmpty ? "-" : source)" + ["code", "why", "inner", "toast", "keys"].compactMap { k in
                 (o[k] as? String).flatMap { $0.isEmpty ? nil : " \(k)=\($0)" }
             }.joined()
         }

@@ -317,11 +317,14 @@ enum DYWebScripts {
               return [...new Set(lines.filter(s => s.length <= 60 && /失败|异常|稍后|频繁|登录|验证|限制|无法|不能|风险/.test(s)))].slice(0, 6).join(' | ').slice(0, 200);
             } catch (_) { return ''; }
           };
+          const brief = v => { try { return typeof v === 'string' ? v : JSON.stringify(v); } catch (_) { return String(v); } };
           const detail = (response, started) => {
             const r = response && typeof response === 'object' ? response : {};
+            const inner = r.innerError != null ? brief(r.innerError).slice(0, 200) : '';
             return {
               elapsed_ms: String(Date.now() - started),
               why: String(r.status_msg ?? r.statusMsg ?? r.message ?? r.msg ?? r.toast ?? r.toast_content ?? r.err_msg ?? '').slice(0, 120),
+              inner: inner,
               code: String(r.status_code ?? r.statusCode ?? r.code ?? r.err_code ?? r.error_code ?? '').slice(0, 24),
               keys: Object.keys(r).slice(0, 16).join(','),
               toast: pageWords(),
